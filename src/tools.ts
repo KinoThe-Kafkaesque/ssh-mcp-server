@@ -31,14 +31,15 @@ export const tools = [
     },
     {
         name: 'add_credential',
-        description: 'Add a new SSH credential with private key file path',
+        description: 'Add a new SSH credential with private key file path. The server host key is pinned on first connection unless hostKeyFingerprint is given.',
         inputSchema: {
             type: 'object',
             properties: {
                 name: { type: 'string' },
                 host: { type: 'string' },
                 username: { type: 'string' },
-                privateKeyPath: { type: 'string' },
+                privateKeyPath: { type: 'string', description: 'Path to the private key file; ~ expands to the home directory' },
+                hostKeyFingerprint: { type: 'string', description: 'Optional expected host key fingerprint (SHA256:..., as printed by ssh-keygen -lf). Omit to trust the key seen on first connection.' },
             },
             required: ['name', 'host', 'username', 'privateKeyPath'],
         },

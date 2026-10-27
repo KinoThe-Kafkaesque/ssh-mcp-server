@@ -4,6 +4,7 @@ import type { Database } from 'sqlite';
 import { Client } from 'ssh2';
 import { getCredentialByName, validatePrivateKeyPath } from '../db.js';
 import { formatError, getSuggestion } from '../errors.js';
+import { createHostKeyGuard } from '../host-keys.js';
 import { activeSessions, MAX_SESSION_BUFFER } from '../state.js';
 import type { SSHSession } from '../types.js';
 
@@ -20,6 +21,7 @@ export async function handleSessionStart(args: unknown, db: Database) {
         const { host, username, privateKeyPath } = cred;
         const validatedKeyPath = validatePrivateKeyPath(privateKeyPath);
         const privateKey = readFileSync(validatedKeyPath);
+        const guard = createHostKeyGuard(db, cred);
         console.error('Starting SSH session for credential:', credentialName);
 
         return new Promise((resolve) => {
@@ -85,16 +87,16 @@ export async function handleSessionStart(args: unknown, db: Database) {
             });
 
             conn.on('error', (err) => {
-                const errorType = err.message.toLowerCase().includes('authentication') ? 'AUTH_FAILURE' : 'SSH_CONNECTION';
+                const failure = guard.describeConnectionError(err);
                 resolve({
                     content: [{
                         type: 'text',
                         text: formatError({
-                            errorType,
+                            errorType: failure.errorType,
                             originalCommand: 'ssh_session_start',
                             stdout: '',
-                            stderr: err.message,
-                            suggestion: getSuggestion(errorType),
+                            stderr: failure.stderr,
+                            suggestion: failure.suggestion,
                         }),
                     }],
                     isError: true,
@@ -105,6 +107,7 @@ export async function handleSessionStart(args: unknown, db: Database) {
                 host,
                 username,
                 privateKey,
+                hostVerifier: guard.hostVerifier,
             });
         });
     } catch (error: unknown) {

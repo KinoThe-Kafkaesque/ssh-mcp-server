@@ -44,6 +44,7 @@ export function getSuggestion(errorType: SSHErrorType, exitCode?: number | null)
         'BUFFER_EXCEEDED': 'Output exceeded buffer limit. Redirect output to file: command > /tmp/output.txt',
         'SESSION_NOT_FOUND': 'Session expired or not found. Start a new session with ssh_session_start',
         'TUNNEL_NOT_FOUND': 'Tunnel not found. Check active tunnels with ssh_tunnel_list',
+        'HOST_KEY_MISMATCH': 'The server presented a different host key than the one pinned for this credential. This happens after a server reinstall, but can also mean a man-in-the-middle attack. Verify the new fingerprint out of band (ssh-keygen -lf on the server host key), then remove_credential and add_credential again with hostKeyFingerprint',
     };
 
     return suggestions[errorType];

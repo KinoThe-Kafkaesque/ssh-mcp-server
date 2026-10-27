@@ -5,8 +5,7 @@ import { open, type Database } from 'sqlite';
 import sqlite3 from 'sqlite3';
 import type { Credential } from './types.js';
 
-export async function initDb() {
-    const dbPath = join(os.homedir(), 'ssh.db');
+export async function initDb(dbPath = join(os.homedir(), 'ssh.db')) {
     console.error(`Initializing database at: ${dbPath}`);
     const db = await open({
         filename: dbPath,
@@ -19,20 +18,34 @@ export async function initDb() {
       name TEXT NOT NULL UNIQUE,
       host TEXT NOT NULL,
       username TEXT NOT NULL,
-      privateKeyPath TEXT NOT NULL
+      privateKeyPath TEXT NOT NULL,
+      hostKeyFingerprint TEXT
     )
   `);
+
+    const columns = await db.all<{ name: string }[]>('PRAGMA table_info(credentials)');
+    if (!columns.some((column) => column.name === 'hostKeyFingerprint')) {
+        await db.exec('ALTER TABLE credentials ADD COLUMN hostKeyFingerprint TEXT');
+    }
 
     return db;
 }
 
+export function expandHomePath(path: string): string {
+    if (path === '~') {
+        return os.homedir();
+    }
+    if (path.startsWith('~/')) {
+        return join(os.homedir(), path.slice(2));
+    }
+    return path;
+}
+
 export function validatePrivateKeyPath(path: string): string {
-    console.error('DEBUG: Validating key path input:', path);
     if (typeof path !== 'string') {
         throw new Error('validatePrivateKeyPath received non-string input');
     }
-    const resolvedPath = resolve(path);
-    console.error('DEBUG: Resolved key path:', resolvedPath);
+    const resolvedPath = resolve(expandHomePath(path));
     if (!existsSync(resolvedPath)) {
         throw new Error(`Private key file not found at path: ${resolvedPath}`);
     }

@@ -3,9 +3,14 @@
   "version": "1.0.0",
   "description": "SSH MCP Server",
   "main": "build/index.js",
+  "bin": {
+    "sshcli": "build/cli.js"
+  },
   "scripts": {
     "build": "tsc",
-    "start": "node build/index.js"
+    "start": "node build/index.js",
+    "cli": "node build/cli.js",
+    "test": "npm run build && node --test build/tests/*.test.js"
   },
   "keywords": [],
   "author": "",
@@ -15,6 +20,7 @@
     "@types/node": "^22.13.4",
     "@types/sqlite3": "^3.1.11",
     "child_process": "^1.0.2",
+    "commander": "^12.1.0",
     "sqlite": "^5.1.1",
     "sqlite3": "^5.1.7",
     "ssh2": "^1.17.0"

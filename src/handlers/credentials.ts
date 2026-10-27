@@ -1,26 +1,31 @@
 import type { Database } from 'sqlite';
 import { validatePrivateKeyPath } from '../db.js';
+import { normalizeFingerprint } from '../host-keys.js';
 
 export async function handleAddCredential(args: unknown, db: Database) {
-    const { name, host, username, privateKeyPath } = args as {
+    const { name, host, username, privateKeyPath, hostKeyFingerprint } = args as {
         name: string;
         host: string;
         username: string;
         privateKeyPath: string;
+        hostKeyFingerprint?: string;
     };
 
     try {
         const validatedKeyPath = validatePrivateKeyPath(privateKeyPath);
+        const fingerprint = normalizeFingerprint(hostKeyFingerprint);
 
         await db.run(
-            'INSERT INTO credentials (name, host, username, privateKeyPath) VALUES (?, ?, ?, ?)',
-            [name, host, username, validatedKeyPath],
+            'INSERT INTO credentials (name, host, username, privateKeyPath, hostKeyFingerprint) VALUES (?, ?, ?, ?, ?)',
+            [name, host, username, validatedKeyPath, fingerprint],
         );
 
         return {
             content: [{
                 type: 'text',
-                text: `Credential ${name} added successfully`,
+                text: fingerprint
+                    ? `Credential ${name} added successfully with pinned host key ${fingerprint}`
+                    : `Credential ${name} added successfully. The server's host key will be pinned on first connection.`,
             }],
         };
     } catch (error: unknown) {

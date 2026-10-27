@@ -65,7 +65,8 @@ See [TEST_SPEC.md](./TEST_SPEC.md) for comprehensive test cases covering:
 - Credentials loaded from DB, not passed through tool arguments
 - Sensitive data (host, key path) hidden in error messages
 - Only credential names logged, not connection details
-- SSH keys validated for existence before use
+- SSH keys validated for existence before use (`~` expands to the home directory)
+- Server host keys pinned per credential on first connection (trust on first use); mismatches refused
 
 ## Error Types
 
@@ -78,6 +79,7 @@ See [TEST_SPEC.md](./TEST_SPEC.md) for comprehensive test cases covering:
 | `TIMEOUT` | Command exceeded timeout |
 | `SESSION_NOT_FOUND` | Invalid session ID |
 | `TUNNEL_NOT_FOUND` | Invalid tunnel ID |
+| `HOST_KEY_MISMATCH` | Server host key differs from the pinned one |
 
 ## Common Patterns
 

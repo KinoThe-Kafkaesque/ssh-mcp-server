@@ -5,6 +5,7 @@ import type { Database } from 'sqlite';
 import { Client } from 'ssh2';
 import { getCredentialByName, validatePrivateKeyPath } from '../db.js';
 import { formatError, getSuggestion } from '../errors.js';
+import { createHostKeyGuard } from '../host-keys.js';
 import { activeTunnels } from '../state.js';
 import type { SSHTunnel, TunnelType } from '../types.js';
 
@@ -32,6 +33,7 @@ export async function handleTunnelStart(args: unknown, db: Database) {
         const { host, username, privateKeyPath } = cred;
         const validatedKeyPath = validatePrivateKeyPath(privateKeyPath);
         const privateKey = readFileSync(validatedKeyPath);
+        const guard = createHostKeyGuard(db, cred);
         console.error('Starting SSH tunnel for credential:', credentialName);
 
         return new Promise((resolve) => {
@@ -152,16 +154,16 @@ export async function handleTunnelStart(args: unknown, db: Database) {
             });
 
             conn.on('error', (err) => {
-                const errorType = err.message.toLowerCase().includes('authentication') ? 'AUTH_FAILURE' : 'SSH_CONNECTION';
+                const failure = guard.describeConnectionError(err);
                 resolve({
                     content: [{
                         type: 'text',
                         text: formatError({
-                            errorType,
+                            errorType: failure.errorType,
                             originalCommand: 'ssh_tunnel_start',
                             stdout: '',
-                            stderr: err.message,
-                            suggestion: getSuggestion(errorType),
+                            stderr: failure.stderr,
+                            suggestion: failure.suggestion,
                         }),
                     }],
                     isError: true,
@@ -172,6 +174,7 @@ export async function handleTunnelStart(args: unknown, db: Database) {
                 host,
                 username,
                 privateKey,
+                hostVerifier: guard.hostVerifier,
             });
         });
     } catch (error: unknown) {

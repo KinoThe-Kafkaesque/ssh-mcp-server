@@ -9,7 +9,8 @@ export type SSHErrorType =
     | 'TIMEOUT'
     | 'BUFFER_EXCEEDED'
     | 'SESSION_NOT_FOUND'
-    | 'TUNNEL_NOT_FOUND';
+    | 'TUNNEL_NOT_FOUND'
+    | 'HOST_KEY_MISMATCH';
 
 export interface SSHError {
     errorType: SSHErrorType;
@@ -29,6 +30,7 @@ export interface Credential {
     host: string;
     username: string;
     privateKeyPath: string;
+    hostKeyFingerprint?: string | null;
 }
 
 export interface SSHSession {

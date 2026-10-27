@@ -22,6 +22,13 @@ All notable changes to this project will be documented in this file.
 - Hardened `ssh_exec` and `ssh_exec_raw` to run through `ssh2` with explicit timeout and output limits.
 - Changed `rsync_copy` to use `spawn` with `shell: false`, `--protect-args`, and conservative path validation.
 - Stopped logging raw MCP tool arguments.
+- Added host key verification for `ssh2` connections (exec, SFTP, sessions, tunnels): the first key a server presents is pinned per credential in `~/ssh.db`, and any later mismatch fails with `HOST_KEY_MISMATCH`. `add_credential` accepts an optional `hostKeyFingerprint` (`SHA256:...`) to pin a known key up front.
+- `rsync_copy` now passes `StrictHostKeyChecking=accept-new`, so first connections to a new host work in batch mode while changed keys are still refused.
+- Stopped logging private key paths during key validation.
+
+### Fixed
+
+- `~` in `privateKeyPath` and in local transfer paths now expands to the home directory instead of resolving relative to the working directory.
 
 ### Removed
 

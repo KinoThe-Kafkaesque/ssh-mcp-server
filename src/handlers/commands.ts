@@ -4,8 +4,9 @@ import { resolve } from 'path';
 import type { Database } from 'sqlite';
 import { Client, type ConnectConfig } from 'ssh2';
 import { DEFAULT_TIMEOUT, DISPLAY_LIMIT, MAX_BUFFER, MAX_TIMEOUT } from '../constants.js';
-import { getCredentialByName, validatePrivateKeyPath } from '../db.js';
+import { expandHomePath, getCredentialByName, validatePrivateKeyPath } from '../db.js';
 import { classifyError, formatError, getSuggestion } from '../errors.js';
+import { createHostKeyGuard, type HostKeyGuard } from '../host-keys.js';
 import type { Credential, SSHError } from '../types.js';
 
 type ToolResult = {
@@ -114,16 +115,18 @@ async function loadCredential(db: Database, credentialName: string) {
     validateCredentialEndpoint(cred);
     const validatedKeyPath = validatePrivateKeyPath(cred.privateKeyPath);
     const privateKey = readFileSync(validatedKeyPath);
+    const guard = createHostKeyGuard(db, cred);
     const config: ConnectConfig = {
         host: cred.host,
         username: cred.username,
         privateKey,
         readyTimeout: 30000,
+        hostVerifier: guard.hostVerifier,
     };
-    return { cred, validatedKeyPath, config };
+    return { cred, validatedKeyPath, config, guard };
 }
 
-function runSshCommand(config: ConnectConfig, originalCommand: string | string[], remoteCommand: string, timeout: number): Promise<ToolResult> {
+function runSshCommand(config: ConnectConfig, guard: HostKeyGuard, originalCommand: string | string[], remoteCommand: string, timeout: number): Promise<ToolResult> {
     return new Promise((resolve) => {
         const conn = new Client();
         let stdout = '';
@@ -216,17 +219,17 @@ function runSshCommand(config: ConnectConfig, originalCommand: string | string[]
         });
 
         conn.on('error', (err) => {
-            const errorType = err.message.toLowerCase().includes('authentication') ? 'AUTH_FAILURE' : 'SSH_CONNECTION';
+            const failure = guard.describeConnectionError(err);
             finish({
                 content: [{
                     type: 'text',
                     text: formatError({
-                        errorType,
+                        errorType: failure.errorType,
                         originalCommand,
                         exitCode: null,
                         stdout: '',
-                        stderr: err.message,
-                        suggestion: getSuggestion(errorType),
+                        stderr: failure.stderr,
+                        suggestion: failure.suggestion,
                     }),
                 }],
                 isError: true,
@@ -327,7 +330,7 @@ function runProcess(command: string, args: string[], timeout: number): Promise<T
     });
 }
 
-function runSftpCopy(config: ConnectConfig, localPath: string, remotePath: string, direction: TransferDirection): Promise<ToolResult> {
+function runSftpCopy(config: ConnectConfig, guard: HostKeyGuard, localPath: string, remotePath: string, direction: TransferDirection): Promise<ToolResult> {
     return new Promise((resolve) => {
         const conn = new Client();
         let settled = false;
@@ -405,16 +408,16 @@ function runSftpCopy(config: ConnectConfig, localPath: string, remotePath: strin
         });
 
         conn.on('error', (err) => {
-            const errorType = err.message.toLowerCase().includes('authentication') ? 'AUTH_FAILURE' : 'SSH_CONNECTION';
+            const failure = guard.describeConnectionError(err);
             finish({
                 content: [{
                     type: 'text',
                     text: formatError({
-                        errorType,
+                        errorType: failure.errorType,
                         originalCommand: `sftp ${direction}`,
                         stdout: '',
-                        stderr: err.message,
-                        suggestion: getSuggestion(errorType),
+                        stderr: failure.stderr,
+                        suggestion: failure.suggestion,
                     }),
                 }],
                 isError: true,
@@ -436,10 +439,10 @@ export async function handleSshExec(args: unknown, db: Database) {
         const credentialName = requireString(execArgs.credentialName, 'credentialName');
         const command = requireString(execArgs.command, 'command');
         const timeout = normalizeTimeout(execArgs.timeout);
-        const { config } = await loadCredential(db, credentialName);
+        const { config, guard } = await loadCredential(db, credentialName);
 
         console.error('Executing SSH command for credential:', credentialName);
-        return runSshCommand(config, command, `bash -ic ${shellQuote(command)}`, timeout);
+        return runSshCommand(config, guard, command, `bash -ic ${shellQuote(command)}`, timeout);
     } catch (error: unknown) {
         return {
             content: [{ type: 'text', text: `Error preparing SSH command: ${error instanceof Error ? error.message : String(error)}` }],
@@ -462,10 +465,10 @@ export async function handleSshExecRaw(args: unknown, db: Database) {
         }
         const command = execArgs.command.map((part, index) => requireString(part, `command[${index}]`));
         const timeout = normalizeTimeout(execArgs.timeout);
-        const { config } = await loadCredential(db, credentialName);
+        const { config, guard } = await loadCredential(db, credentialName);
 
         console.error('Executing SSH argv-style command for credential:', credentialName);
-        return runSshCommand(config, command, command.map(shellQuote).join(' '), timeout);
+        return runSshCommand(config, guard, command, command.map(shellQuote).join(' '), timeout);
     } catch (error: unknown) {
         return {
             content: [{ type: 'text', text: `Error preparing SSH command: ${error instanceof Error ? error.message : String(error)}` }],
@@ -491,9 +494,9 @@ export async function handleRsyncCopy(args: unknown, db: Database) {
 
         validateRsyncTransportPath(validatedKeyPath);
 
-        const absoluteLocalPath = resolve(localPath);
+        const absoluteLocalPath = resolve(expandHomePath(localPath));
         const remoteSpec = `${cred.username}@${cred.host}:${remotePath}`;
-        const sshTransport = `ssh -i ${validatedKeyPath} -o BatchMode=yes -o ConnectTimeout=30`;
+        const sshTransport = `ssh -i ${validatedKeyPath} -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=accept-new`;
         const source = direction === 'toRemote' ? absoluteLocalPath : remoteSpec;
         const destination = direction === 'toRemote' ? remoteSpec : absoluteLocalPath;
         const rsyncArgs = ['-avz', '--protect-args', '-e', sshTransport, source, destination];
@@ -528,13 +531,13 @@ export async function handleScpCopy(args: unknown, db: Database) {
 
     try {
         const credentialName = requireString(copyArgs.credentialName, 'credentialName');
-        const localPath = resolve(requireString(copyArgs.localPath, 'localPath'));
+        const localPath = resolve(expandHomePath(requireString(copyArgs.localPath, 'localPath')));
         const remotePath = validateRemotePath(copyArgs.remotePath);
         const direction = requireDirection(copyArgs.direction);
-        const { config } = await loadCredential(db, credentialName);
+        const { config, guard } = await loadCredential(db, credentialName);
 
         console.error('Executing SFTP transfer for credential:', credentialName);
-        return runSftpCopy(config, localPath, remotePath, direction);
+        return runSftpCopy(config, guard, localPath, remotePath, direction);
     } catch (error: unknown) {
         return {
             content: [{ type: 'text', text: `Error preparing SFTP transfer: ${error instanceof Error ? error.message : String(error)}` }],
